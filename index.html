@@ -2949,6 +2949,7 @@ function renderServiceTab() {
 
   var planning = parseurLoadPlanning();
   var svcs = loadServices();
+  var segBasePlan = segBaseParseur();
   var now = new Date();
   var today = new Date(); today.setHours(0,0,0,0);
 
@@ -3078,6 +3079,9 @@ function renderServiceTab() {
         });
         html += '</div>';
       }
+
+      // Tronçons dont la durée change
+      if (svc) html += segHtmlForSvc(svc, segBasePlan);
     }
     html += '</div>';
   }
@@ -3722,6 +3726,101 @@ function previewBuildSvc(jour) {
   };
 }
 
+// ══════════════════════════════════════════════
+// TRONÇONS MODIFIÉS — durée entre deux arrêts différente de l'habituelle
+// ══════════════════════════════════════════════
+const SEG_MIN_SAMPLES = 4;    // nb de trajets différents nécessaires pour connaître la durée "habituelle"
+const SEG_MIN_SHARE   = 0.5;  // la durée habituelle doit concerner au moins la moitié des trajets
+const SEG_TOL         = 1;    // écart minimum (en minutes) pour signaler un tronçon
+
+function segMin(t) {
+  const p = String(t || '').split(':').map(Number);
+  if(p.length < 2 || isNaN(p[0]) || isNaN(p[1])) return null;
+  return p[0] * 60 + p[1];
+}
+function segStopKey(s) { return s.ineo ? 'i' + s.ineo : 'n' + String(s.name || '').toLowerCase().trim(); }
+function segTripLine(t) { return t.lineNum || ((t.label || '').match(/\d{4}/) || ['?'])[0]; }
+function segDuree(a, b) { const x = segMin(a), y = segMin(b); if(x === null || y === null) return null; let d = y - x; if(d < 0) d += 1440; return d; }
+
+// Compte, pour chaque tronçon (ligne + arrêt A + arrêt B), les durées observées sur tous les trajets connus
+function segBuildBaseline(trips) {
+  const seen = new Set(), base = {};
+  trips.forEach(t => {
+    const stops = t.stops || [];
+    if(stops.length < 2) return;
+    const line = segTripLine(t), first = String(stops[0].time || '').substring(0, 5);
+    for(let i = 0; i < stops.length - 1; i++) {
+      const d = segDuree(stops[i].time, stops[i + 1].time);
+      if(d === null) continue;
+      const key = line + '|' + segStopKey(stops[i]) + '|' + segStopKey(stops[i + 1]);
+      const uniq = key + '|' + first;                  // un même trajet horaire n'est compté qu'une fois
+      if(seen.has(uniq)) continue;
+      seen.add(uniq);
+      const o = base[key] || (base[key] = { counts: {}, n: 0 });
+      o.counts[d] = (o.counts[d] || 0) + 1;
+      o.n++;
+    }
+  });
+  return base;
+}
+
+// Durée habituelle d'un tronçon (null si pas assez de données ou pas de durée dominante)
+function segUsual(base, line, A, B) {
+  const o = base[line + '|' + segStopKey(A) + '|' + segStopKey(B)];
+  if(!o || o.n < SEG_MIN_SAMPLES) return null;
+  let best = null, bc = 0, tie = false;
+  Object.keys(o.counts).forEach(d => {
+    const c = o.counts[d];
+    if(c > bc) { best = +d; bc = c; tie = false; } else if(c === bc) tie = true;
+  });
+  if(tie || bc / o.n < SEG_MIN_SHARE) return null;
+  return best;
+}
+
+// Tronçons d'un trajet dont la durée diffère de l'habituelle
+function segModified(trip, base) {
+  const out = [], stops = trip.stops || [], line = segTripLine(trip);
+  for(let i = 0; i < stops.length - 1; i++) {
+    const d = segDuree(stops[i].time, stops[i + 1].time);
+    if(d === null) continue;
+    const u = segUsual(base, line, stops[i], stops[i + 1]);
+    if(u === null) continue;
+    if(Math.abs(d - u) >= SEG_TOL) out.push({ i: i, de: stops[i].name, a: stops[i + 1].name, min: d, usual: u });
+  }
+  return out;
+}
+
+// Bloc "Tronçons modifiés" d'un service (affiché à l'import et dans Planning)
+function segBaseParseur(extra) {
+  let all = [];
+  try { loadServices().forEach(function(sv) { (sv.trips || []).forEach(function(t) { all.push(t); }); }); } catch(e) {}
+  (extra || []).forEach(function(sv) { (sv.trips || []).forEach(function(t) { all.push(t); }); });
+  return segBuildBaseline(all);
+}
+
+function segHtmlForSvc(svc, base) {
+  var groupes = [], total = 0;
+  (svc.trips || []).forEach(function(t) {
+    var mods = segModified(t, base);
+    if(mods.length) { groupes.push({ t: t, mods: mods }); total += mods.length; }
+  });
+  if(!total) return '';
+  var MAX = 12, n = 0, h = '<div style="margin-top:10px;padding:8px;background:rgba(0,212,255,.05);border:1px solid rgba(0,212,255,.25);border-radius:6px;font-size:11px">'
+    + '<div style="color:#00d4ff;font-weight:700;margin-bottom:4px">⏱ Tronçons modifiés : ' + total + '</div>';
+  for(var g = 0; g < groupes.length && n < MAX; g++) {
+    var t = groupes[g].t;
+    h += '<div style="color:#9ca3af;margin-top:5px">' + String((t.stops[0] || {}).time || '').substring(0, 5) + ' · ligne ' + segTripLine(t) + '</div>';
+    for(var k = 0; k < groupes[g].mods.length && n < MAX; k++, n++) {
+      var m = groupes[g].mods[k], court = m.min < m.usual, col = court ? '#e74c3c' : '#27ae60';
+      h += '<div style="color:#e8eaf0">' + m.de + ' → ' + m.a + ' : <b style="color:' + col + '">' + m.min + ' min</b>'
+        + ' <span style="color:#6b7280">(habituel ' + m.usual + ')</span>'
+        + ' <span style="color:' + col + '">' + (court ? 'retard possible' : 'avance possible') + '</span></div>';
+    }
+  }
+  if(total > n) h += '<div style="color:#6b7280;margin-top:4px">+ ' + (total - n) + ' autre(s)</div>';
+  return h + '</div>';
+}
+
 function previewShowPlanning(planning, mode) {
   _previewData = [];
   _previewMode = mode || 'planning';
@@ -3742,6 +3841,7 @@ function previewShowPlanning(planning, mode) {
 
   countEl.textContent = _previewData.length + ' jour(s)';
 
+  var segBasePrev = segBaseParseur(_previewData);
   var html = _previewData.map(function(svc, idx) {
     var d = new Date(svc.date + 'T12:00:00');
     var nomJour = JOURS_NOMS[d.getDay()];
@@ -3772,6 +3872,7 @@ function previewShowPlanning(planning, mode) {
           +svc.hlp.map(function(h){return '<div style="color:#e8eaf0">'+h.heure+(h.arrivee?'→'+h.arrivee:'')+' · <b>'+h.minutes+' min'+(h.estime?' ~':'')+'</b> · <span style="color:var(--muted)">'+h.de+' → '+h.a+'</span></div>';}).join('')
           +'</div>'
         : '')
+      +segHtmlForSvc(svc, segBasePrev)
       +'</div>'
       +'</div>';
   }).join('');
