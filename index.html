@@ -3492,6 +3492,8 @@ function recapRender() {
 
   var daysInMonth = new Date(y,mo+1,0).getDate();
   function toMin(h){var p=h.split(':').map(Number);return p[0]*60+p[1];}
+  var absences = {};
+  try { absences = JSON.parse(localStorage.getItem('chrono_absences')) || {}; } catch(e) {}
   var debut = 1 - ((new Date(y,mo,1).getDay()+6)%7);
   var finGrille = daysInMonth + ((7 - new Date(y,mo,daysInMonth).getDay())%7);
   for(var d=debut;d<=finGrille;d++){
@@ -3499,17 +3501,18 @@ function recapRender() {
     var hors = date.getMonth()!==mo;
     var key = date.getFullYear()+'-'+('0'+(date.getMonth()+1)).slice(-2)+'-'+('0'+date.getDate()).slice(-2);
     var planVal = planning[key];
-    if(!planVal || planVal==='repos') continue;
-
-    var svc = svcs.find(function(s){return s.num===planVal;});
-    if(!svc) continue;
+    var svc = planVal && planVal!=='repos' ? svcs.find(function(s){return s.num===planVal;}) : null;
+    if(!svc) {
+      if(absences[key]) jours.push({ date:key, absence:absences[key], dureeMin:0, nuitMin:0, doublon:true, hors:hors });
+      continue;
+    }
 
     // Éviter les doublons : seulement si le service de la veille est un VRAI service de nuit
     // (se termine après minuit) ET porte le même numéro — sinon c'est juste le même service
     // travaillé deux jours de suite, qu'il faut compter normalement.
     var dateObj2 = new Date(date); dateObj2.setDate(dateObj2.getDate()-1);
     var keyVeille = dateObj2.getFullYear()+'-'+String(dateObj2.getMonth()+1).padStart(2,'0')+'-'+String(dateObj2.getDate()).padStart(2,'0');
-    var svcVeille = jours.length>0 ? jours[jours.length-1] : null;
+    var svcVeille = jours.length>0 && jours[jours.length-1].svc ? jours[jours.length-1] : null;
     var veilleTraverseMinuit = false;
     if(svcVeille){
       var pv = svcVeille.svc;
@@ -3649,6 +3652,13 @@ function recapRender() {
           + totaux(semaines[lundi]) + '</td></tr>';
       }
       var d = new Date(j.date+'T12:00:00');
+      if(j.absence) {
+        var A = { RTT:['Congé RTT','#f59e0b'], CP:['Congé payé','#22c55e'], RH:['Repos hebdomadaire','#9ca3af'] }[j.absence];
+        html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04)">'
+          + '<td style="padding:6px 10px;font-weight:700">' + ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()] + ' ' + d.getDate() + '</td>'
+          + '<td colspan="7" style="padding:6px 10px;color:' + A[1] + '">' + A[0] + '</td></tr>';
+        return;
+      }
       var nomJ = JNOMS[j.dow];
       var dateColor = j.doublon?'#444':j.isDim?'#e879f9':j.isFerie?'#ffc107':'var(--text)';
       var dateLabel = '<b style="color:'+dateColor+'">'+nomJ+' '+d.getDate()+'</b>';
@@ -4021,6 +4031,7 @@ function previewCancel() {
     window.name = ''; // évite un réimport si la page est rechargée
     if (Date.now() - data.ts > 10 * 60 * 1000) return;
 
+    fsoAbsences(data);
     if (data.planning && data.planning.length) {
       if (data.ete) data.planning.forEach(function(jour) { jour.ete = true; });
       previewShowPlanning(data.planning, data.mode || 'planning');
@@ -4052,6 +4063,7 @@ function previewCancel() {
       var data = JSON.parse(event.data.data);
       if (Date.now() - data.ts > 10 * 60 * 1000) return;
 
+      fsoAbsences(data);
       // MODE PLANNING MULTI-JOURS -> PREVIEW
       if (data.planning && data.planning.length) {
         // Appliquer suffixe été si coché
@@ -4075,6 +4087,25 @@ function previewCancel() {
     } catch(e) { console.error('postMessage error:', e); }
   });
 })();
+
+// Congés et repos : rangés à part, pour le calendrier du Récap
+function fsoAbsences(data) {
+  if (!data.planning) return;
+  var tous = data.planning, mode = data.mode || 'planning';
+  data.planning = tous.filter(function(j){ return !j.absence; });
+  if (mode !== 'planning') return;
+  setTimeout(function() {
+    var abs = {}, plan = parseurLoadPlanning(), nb = 0;
+    try { abs = JSON.parse(localStorage.getItem('chrono_absences')) || {}; } catch(e) {}
+    tous.forEach(function(j) {
+      if (j.absence) { abs[j.date] = j.absence; delete plan[j.date]; nb++; }
+      else if (j.heurePS) delete abs[j.date];
+    });
+    try { localStorage.setItem('chrono_absences', JSON.stringify(abs)); } catch(e) {}
+    if (nb) { parseurSavePlanning(plan); toast(nb + ' jour(s) de congé / repos ajouté(s) au Récap'); }
+    recapRender();
+  }, 0);
+}
 
 function fsoInjectTrajets(trajets) {
   var imported = 0;

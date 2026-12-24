@@ -214,7 +214,16 @@ async function gt(date){
       if(ar.length>=2)tr.push({ligne:lm[1],arrets:ar});
     }catch(e){}
   }
+  // Jour sans prise de service : congé RTT, congé payé ou repos hebdo ?
+  var absence=null;
+  if(!tousPS.length && !tr.length){
+    var txtA=pageTxt.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+    if(/CONGES?\s*RTT/.test(txtA))absence='RTT';
+    else if(/CONGES?\s*PAYES?/.test(txtA))absence='CP';
+    else if(/REPOS\s*HEBDO/.test(txtA))absence='RH';
+  }
   return {
+    absence:absence,
     trajets:tr, numSvc:numSvc,
     heurePS:heurePS, heureFS:heureFS,
     coupure:estCoupure,
@@ -264,6 +273,7 @@ document.getElementById('clbtn').onclick=async function(){
       }
       pl.push({
         date:dt, trajets:tr, numSvc:numSvc,
+        absence:res.absence,
         heurePS:res.heurePS, heureFS:res.heureFS,
         coupure:res.coupure,
         heurePS2:res.heurePS2, heureFS1:res.heureFS1, heureFS2:res.heureFS2,
@@ -271,6 +281,7 @@ document.getElementById('clbtn').onclick=async function(){
         annexes:res.annexes
       });
       lg('   HLP: '+res.hlpTotal+' trouve(s), '+res.hlp.length+' gardes (entre 1er et dernier trajet, +3 min)');
+      if(res.absence)lg('   Absence: '+res.absence);
       lg('   OK '+tr.length+' trajets');
     }catch(e){
       lg('   ERR: '+e.message);
