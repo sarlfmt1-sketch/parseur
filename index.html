@@ -2660,6 +2660,7 @@ function saveService(parsedData) {
   if(!num) { toast('Entrez un numéro de service'); return; }
 
   const svc = {
+    ...(parsedData.base || {}),
     num, jour,
     depotDepart: parsedData.depotDepart || '',
     depotRetour: parsedData.depotRetour || '',
@@ -2906,6 +2907,7 @@ function editSvc(idx) {
 
   // Charger dans lastParsed
   lastParsed = {
+    base: s,
     depotDepart: s.depotDepart||'',
     depotRetour: s.depotRetour||'',
     trips: s.trips.map(t => ({...t, stops: t.stops.map(st=>({...st}))}))
@@ -3063,6 +3065,12 @@ function renderServiceTab() {
           html += '<span style="background:'+bg2+';color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700">'+l+'</span>';
         });
         html += '</div>';
+      }
+
+      if (svc && !svc.renfort) {
+        var a = svc.annexes;
+        html += '<div style="margin-top:10px;font-size:13px;color:#9ca3af">⏱️ Temps annexes : <b style="color:#00d4ff;font-size:18px">'
+          + (a == null ? '— (réimporte le service)' : Math.floor(a/60) + 'h' + String(a%60).padStart(2,'0')) + '</b></div>';
       }
 
       // HLP de plus de 3 minutes
@@ -3566,6 +3574,10 @@ function recapRender() {
 
   html += recapCard('⏱','Heures travaillées', minToH(totalMin), '#00d4ff');
   html += recapCard('🌙','Heures de nuit', minToH(totalNuitMin), '#7c3aed');
+  var comptes = jours.filter(function(j){ return !j.doublon && !j.svc.renfort; });
+  var sans = comptes.filter(function(j){ return j.svc.annexes == null; }).length;
+  var totalAnn = comptes.reduce(function(n,j){ return n + (j.svc.annexes || 0); }, 0);
+  html += recapCard('⏳', 'Temps annexes' + (sans ? ' (' + sans + ' j. à réimporter)' : ''), minToH(totalAnn), '#22d3ee');
   html += recapCard('🍽','Repas unique', indemRepasUnique+' × 10€ = '+(indemRepasUnique*10)+'€', '#27ae60');
   html += recapCard('🍽','Repas spécial', indemSpeciale+' × 5€ = '+(indemSpeciale*5)+'€', '#f59e0b');
   html += recapCard('🌟','Prime dimanche', primeDimanche+' × 50€ = '+(primeDimanche*50)+'€', '#e879f9');
@@ -3586,6 +3598,7 @@ function recapRender() {
     html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">PS→FS</th>';
     html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">Durée</th>';
     html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">Nuit</th>';
+    html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">Annexes</th>';
     html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">Repas</th>';
     html += '<th style="padding:7px 10px;text-align:left;color:var(--muted)">Prime</th>';
     html += '</tr></thead><tbody>';
@@ -3616,6 +3629,7 @@ function recapRender() {
         html += '<td style="padding:6px 10px;color:#555">—</td>';
         html += '<td style="padding:6px 10px;color:#555">—</td>';
         html += '<td style="padding:6px 10px;color:#555">—</td>';
+        html += '<td style="padding:6px 10px;color:#555">—</td>';
         html += '<td style="padding:6px 10px"></td>';
         html += '<td style="padding:6px 10px"></td>';
         html += '</tr>';
@@ -3635,6 +3649,7 @@ function recapRender() {
       html += '<td style="padding:6px 10px">'+psfsHtml+'</td>';
       html += '<td style="padding:6px 10px;font-weight:700;color:#00d4ff">'+minToH(j.dureeMin)+'</td>';
       html += '<td style="padding:6px 10px;color:#7c3aed">'+minToH(j.nuitMin)+'</td>';
+      html += '<td style="padding:6px 10px;color:#22d3ee">' + (j.svc.annexes == null ? '—' : minToH(j.svc.annexes)) + '</td>';
       html += '<td style="padding:6px 10px">'+repas+'</td>';
       html += '<td style="padding:6px 10px">'+prime+'</td>';
       html += '</tr>';
@@ -3718,6 +3733,7 @@ function previewBuildSvc(jour) {
     heureFS1: jour.heureFS1 || null,
     heureFS2: jour.heureFS2 || null,
     hlp: jour.hlp || [],
+    annexes: jour.annexes,
     trips: _fcTrips.map(t => ({
       lineNum: t.lineNum||'?', lineColor: t.lineColor, label: t.label,
       depart: t.depart, arrivee: t.arrivee,
