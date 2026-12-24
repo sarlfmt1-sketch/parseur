@@ -3653,7 +3653,7 @@ function recapRender() {
       }
       var d = new Date(j.date+'T12:00:00');
       if(j.absence) {
-        var A = { RTT:['Congé RTT','#f59e0b'], CP:['Congé payé','#22c55e'], RH:['Repos hebdomadaire','#9ca3af'] }[j.absence];
+        var A = { RTT:['Congé RTT','#f59e0b'], CP:['Congé payé','#22c55e'], RH:['Repos hebdomadaire','#9ca3af'], MAL:['Maladie','#ef4444'] }[j.absence];
         html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04)">'
           + '<td style="padding:6px 10px;font-weight:700">' + ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()] + ' ' + d.getDate() + '</td>'
           + '<td colspan="7" style="padding:6px 10px;color:' + A[1] + '">' + A[0] + '</td></tr>';
@@ -4421,6 +4421,138 @@ function parseurPlanCloseSelector() {
   if(sel) sel.style.transform = 'translateY(100%)';
 }
 
+</script>
+<script>
+// ═══ FEUILLE DE PRÉPAIE (comme le rapport d'activité) ═══
+(function(){
+  var ANCRE = Date.UTC(2026,5,29), JOUR = 864e5, ABS = 7.40;   // quatorzaines depuis le 29/06/2026
+  var box = document.createElement('div');
+  var cible = document.getElementById('recap-content');
+  if(!cible) return;
+  cible.parentNode.insertBefore(box, cible);
+  var ouvert = false, semaines = 4;
+  var debut = ANCRE + (Math.floor((Date.now()-ANCRE)/(14*JOUR))*14 - 14)*JOUR;
+
+  function iso(t){ return new Date(t).toISOString().slice(0,10); }
+  function fr(t){ var k=iso(t); return k.slice(8)+'/'+k.slice(5,7)+'/'+k.slice(0,4); }
+  function lire(c){ try { return JSON.parse(localStorage.getItem(c)) || {}; } catch(e){ return {}; } }
+  function n(v){ return v ? v.toFixed(2) : ''; }
+  function mn(h){ var p=h.split(':'); return p[0]*60 + +p[1]; }
+  function ecart(a,b){ return (mn(b)-mn(a)+1440)%1440; }
+  function r(v){ return Math.round(v*100)/100; }
+
+  function unJour(t, plan, svcs, abs, saisie){
+    var k = iso(t), local = new Date(k+'T12:00:00');
+    var j = { k:k, t:t, act:'?', tte:0, abs:0, brut:+((saisie[k]||{}).brut||0), cc:+((saisie[k]||{}).cc||0),
+      amp:0, nuit:0, spe:0, rep:0, pf:0, pd:0, hf:0, travail:0, rtt:0, cp:0, mal:0 };
+    var num = plan[k], s = num && num!=='repos' ? svcs.find(function(x){return x.num===num;}) : null;
+    var a = abs[k];
+    if(s){
+      var min = 0;
+      if(s.coupure && s.heurePS && s.heureFS1 && s.heurePS2 && s.heureFS2) min = ecart(s.heurePS,s.heureFS1) + ecart(s.heurePS2,s.heureFS2);
+      else if(s.heurePS && s.heureFS) min = ecart(s.heurePS,s.heureFS);
+      var fin = s.heureFS2 || s.heureFS;
+      j.act = s.num; j.travail = 1; j.tte = r(min/60);
+      if(s.heurePS && fin) j.amp = r(Math.max(0, ecart(s.heurePS,fin)-720)/60);
+      j.nuit = r(recapHeuresNuit(s.heurePS, fin && s.coupure ? fin : s.heureFS)/60);
+      if(s.coupure && s.heureFS1 && s.heurePS2) j.nuit = r((recapHeuresNuit(s.heurePS,s.heureFS1)+recapHeuresNuit(s.heurePS2,s.heureFS2))/60);
+      if(s.indemRepasUnique) j.rep = 1; else if(s.indemSpeciale) j.spe = 1;
+      if(local.getDay()===0) j.pd = 1;
+      if(recapIsFerie(local)) j.pf = 1;
+    } else if(a==='RTT' || a==='CP' || a==='MAL'){
+      j.act = {RTT:'RTT', CP:'Congé payé', MAL:'Maladie'}[a]; j.abs = ABS;
+      j.rtt = a==='RTT'?1:0; j.cp = a==='CP'?1:0; j.mal = a==='MAL'?1:0;
+    } else if(a==='RH' || num==='repos'){
+      j.act = 'Repos'; if(recapIsFerie(local)) j.hf = ABS;
+    }
+    return j;
+  }
+
+  var COLS = [['tte','TTE'],['brut','Temps indemn. brut'],['amp','Base indemn. amplitude'],['nuit','Heures de nuit'],
+    ['spe','Indemn. spéciale'],['rep','Repas unique'],['cc','Casse-croûte'],['pf','Prime férié'],['pd','Prime dimanche'],['hf','H. férié'],['abs','H. abs']];
+
+  function somme(l,c){ return r(l.reduce(function(a,j){return a+j[c];},0)); }
+
+  function dessiner(){
+    var h = '<button id="pp-btn" style="margin-bottom:10px;padding:8px 14px;border:1px solid #22d3ee;border-radius:8px;background:transparent;color:#22d3ee;cursor:pointer;font-weight:700">📄 Feuille de prépaie '+(ouvert?'▲':'▼')+'</button>';
+    if(ouvert){
+      var opt = '';
+      for(var t=ANCRE; t<Date.now()+120*JOUR; t+=14*JOUR) opt += '<option value="'+t+'"'+(t===debut?' selected':'')+'>'+fr(t)+'</option>';
+      var finP = debut + (semaines*7-1)*JOUR;
+      h += '<div style="margin-bottom:8px;font-size:13px">Début <select id="pp-debut">'+opt+'</select> Durée <select id="pp-sem">'
+        + [2,4,6].map(function(x){return '<option value="'+x+'"'+(x===semaines?' selected':'')+'>'+x+' semaines</option>';}).join('')
+        + '</select> <button id="pp-print">🖨️ Imprimer / PDF</button></div>';
+
+      var plan=parseurLoadPlanning(), svcs=loadServices(), abs=lire('chrono_absences'), saisie=lire('chrono_prepaie');
+      var tous=[], tot={normal:0,hs25:0,hs50:0,coup:0}, inconnus=0;
+      var f = '<h3 style="text-align:center;margin:6px 0">Rapport d\'activité du '+fr(debut)+' au '+fr(finP)+'</h3><table class="pp" style="width:100%;border-collapse:collapse;font-size:11px;text-align:right">';
+      var tete = '<tr style="background:#6b7280;color:#fff"><th style="text-align:left">Date</th><th style="text-align:left">Activité</th>'+COLS.map(function(c){return '<th>'+c[1]+'</th>';}).join('')+'</tr>';
+      var quinz = [];
+      for(var w=0; w<semaines; w++){
+        var sem=[];
+        for(var d=0; d<7; d++) sem.push(unJour(debut+(w*7+d)*JOUR, plan, svcs, abs, saisie));
+        quinz = quinz.concat(sem); tous = tous.concat(sem);
+        f += '<tr><td colspan="13" style="text-align:left;font-weight:700;padding-top:8px">Période du '+fr(sem[0].t)+' au '+fr(sem[6].t)+'</td></tr>'+tete;
+        sem.forEach(function(j){
+          if(j.act==='?') inconnus++;
+          var nom = ['dim','lun','mar','mer','jeu','ven','sam'][new Date(j.t).getUTCDay()];
+          f += '<tr style="border-bottom:1px solid #8884"><td style="text-align:left">'+nom+' '+fr(j.t).slice(0,5)+'</td><td style="text-align:left">'+j.act+'</td>'
+            + COLS.map(function(c){
+                var k=c[0];
+                if((k==='brut'||k==='cc') && j.travail) return '<td><input class="pp-in" data-k="'+j.k+'" data-c="'+k+'" value="'+(j[k]||'')+'" inputmode="decimal" style="width:42px;text-align:right"></td>';
+                return '<td>'+n(j[k])+'</td>';
+              }).join('')+'</tr>';
+        });
+        f += '<tr style="font-weight:700;border-top:2px solid #888"><td colspan="2" style="text-align:left">TTE hebdo</td><td>'+somme(sem,'tte').toFixed(2)+'</td><td colspan="10"></td></tr>';
+        if(w%2===1){
+          var base=somme(quinz,'tte'), total=r(base+somme(quinz,'abs'));
+          var hs=r(Math.max(0,base-74)), h25=r(Math.min(hs,12)), h50=r(hs-h25), normal=r(Math.max(0,total-74)-hs), coup=r(somme(quinz,'brut')/2);
+          tot.normal+=normal; tot.hs25+=h25; tot.hs50+=h50; tot.coup+=coup;
+          f += '<tr style="font-weight:700"><td colspan="13" style="text-align:left">Base HS quatorzaine : '+base.toFixed(2)
+            + (normal?' · Heures à taux normal : '+normal.toFixed(2):'') + (h25?' · HS 25% : '+h25.toFixed(2):'')
+            + (h50?' · HS 50% : '+h50.toFixed(2):'') + (coup?' · Coupures payées : '+coup.toFixed(2):'')+'</td></tr>';
+          quinz=[];
+        }
+      }
+      f += '</table>';
+      var S=function(c){return somme(tous,c);};
+      var lignes = [['TTE',S('tte')],['Heures à taux normal',tot.normal],['HS 25%',tot.hs25],['HS 50%',tot.hs50],
+        ['Temps indemnisé brut',S('brut')],['Temps indemnisé payé',tot.coup],['H. férié / repos',S('hf')],
+        ['H. indemnités amplitude brutes',S('amp')],['H. indemnités amplitude payées (65%)',S('amp')*0.65],
+        ['Heures de nuit brutes',S('nuit')],['Heures de nuit payées x20%',S('nuit')*0.2],
+        ['Repas unique',S('rep')],['Indemnité spéciale',S('spe')],['Casse-croûte',S('cc')],['Prime dimanche',S('pd')],['Prime férié',S('pf')],
+        ['Indemnité lavage tenue (Nb)',S('travail')],['Prime transport (Nb)',S('travail')],
+        ['Nb jours RTT',S('rtt')],['Nb jours congé payé',S('cp')],['Nb jours maladie',S('mal')]];
+      f += '<table style="margin:14px 0 0 auto;border:1px solid #888;font-size:12px;min-width:300px"><tr><th colspan="2">Récapitulatif</th></tr>'
+        + lignes.filter(function(l){return l[1];}).map(function(l){return '<tr><td style="padding:1px 10px">'+l[0]+'</td><td style="text-align:right;padding:1px 10px">'+r(l[1]).toFixed(2)+'</td></tr>';}).join('')+'</table>';
+      if(inconnus) h += '<div style="color:#f59e0b;font-size:12px;margin-bottom:6px">⚠️ '+inconnus+' jour(s) marqué(s) « ? » : pas encore importés, les totaux sont incomplets.</div>';
+      h += '<div id="pp-feuille" style="overflow-x:auto;margin-bottom:16px">'+f+'</div>';
+    }
+    box.innerHTML = h;
+    var $=function(i){return document.getElementById(i);};
+    $('pp-btn').onclick=function(){ ouvert=!ouvert; dessiner(); };
+    if(!ouvert) return;
+    $('pp-debut').onchange=function(){ debut=+this.value; dessiner(); };
+    $('pp-sem').onchange=function(){ semaines=+this.value; dessiner(); };
+    box.querySelectorAll('.pp-in').forEach(function(i){
+      i.onchange=function(){
+        var s=lire('chrono_prepaie'), k=i.dataset.k; s[k]=s[k]||{};
+        s[k][i.dataset.c]=parseFloat(i.value.replace(',','.'))||0;
+        localStorage.setItem('chrono_prepaie', JSON.stringify(s)); dessiner();
+      };
+    });
+    $('pp-print').onclick=function(){
+      var c=$('pp-feuille').cloneNode(true);
+      c.querySelectorAll('input').forEach(function(i){ i.replaceWith(i.value); });
+      var w=window.open('','_blank'); if(!w) return;
+      w.document.write('<meta charset="utf-8"><style>body{font-family:Arial}td,th{padding:1px 4px}@page{size:A4 landscape;margin:8mm}</style>'+c.innerHTML);
+      w.document.close(); w.focus(); w.print();
+    };
+  }
+  var ancien = window.recapRender;
+  window.recapRender = function(){ ancien.apply(this, arguments); dessiner(); };
+  dessiner();
+})();
 </script>
 </body>
 </html>

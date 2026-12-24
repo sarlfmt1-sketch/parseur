@@ -221,6 +221,7 @@ async function gt(date){
     if(/CONGES?\s*RTT/.test(txtA))absence='RTT';
     else if(/CONGES?\s*PAYES?/.test(txtA))absence='CP';
     else if(/REPOS\s*HEBDO/.test(txtA))absence='RH';
+    else if(/MALADIE/.test(txtA))absence='MAL';
   }
   return {
     absence:absence,
