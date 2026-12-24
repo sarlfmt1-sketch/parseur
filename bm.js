@@ -128,6 +128,25 @@ function extraireHLP(pageTxt){
   return {liste:out, total:heads.length};
 }
 
+// Temps annexes : chaque ligne PS, TA et FS de la page, avec son début et sa fin
+function lireAnnexes(txt){
+  var re=/(\d{2}:\d{2})\*?\s*-\s*(PS\s*>>|FS\s*>>|TA\s*-|HLP\s*-|\d{4}\s*-)/g, m, t=[];
+  while((m=re.exec(txt))!==null)t.push({i:m.index,h:m[1],type:m[2].slice(0,2)});
+  function mn(h){var p=h.split(':');return parseInt(p[0],10)*60+parseInt(p[1],10);}
+  var total=0, nb=0, manque=0, fins=[];
+  for(var k=0;k<t.length;k++){
+    var x=t[k];
+    if(x.type!=='PS'&&x.type!=='TA'&&x.type!=='FS')continue;
+    var seg=txt.slice(x.i, k+1<t.length?t[k+1].i:txt.length);
+    var f=seg.match(/(?:Fin|Arrivée)\s+à\s+(\d{2}:\d{2})/);
+    var fin=f?f[1]:(x.type!=='FS'&&k+1<t.length?t[k+1].h:null);
+    if(x.type==='FS')fins.push(fin);
+    if(!fin){manque++;continue;}
+    total+=(mn(fin)-mn(x.h)+1440)%1440; nb++;
+  }
+  return {minutes:(nb&&!manque)?total:null, fins:fins};
+}
+
 async function gt(date){
   var r=await fetch('/Home/Services?dateJour='+encodeURIComponent(date),{credentials:'include'});
   var h=await r.text();
@@ -154,6 +173,10 @@ async function gt(date){
     if(fm>=1440)fm-=1440;
     tousFS.push(('0'+Math.floor(fm/60)).slice(-2)+':'+('0'+(fm%60)).slice(-2));
   }
+
+  var ann=lireAnnexes(pageTxt);
+  // vraie heure de fin du FS quand la page la donne
+  if(ann.fins.length===tousFS.length)ann.fins.forEach(function(f,i){if(f)tousFS[i]=f;});
 
   var heurePS = tousPS.length>0 ? tousPS[0] : null;
   var heureFS = tousFS.length>0 ? tousFS[tousFS.length-1] : null;
@@ -196,7 +219,7 @@ async function gt(date){
     heurePS:heurePS, heureFS:heureFS,
     coupure:estCoupure,
     heurePS2:heurePS2, heureFS1:heureFS1, heureFS2:heureFS2,
-    hlp:hlpRes.liste, hlpTotal:hlpRes.total
+    hlp:hlpRes.liste, hlpTotal:hlpRes.total, annexes:ann.minutes
   };
 }
 
@@ -244,7 +267,8 @@ document.getElementById('clbtn').onclick=async function(){
         heurePS:res.heurePS, heureFS:res.heureFS,
         coupure:res.coupure,
         heurePS2:res.heurePS2, heureFS1:res.heureFS1, heureFS2:res.heureFS2,
-        hlp:res.hlp
+        hlp:res.hlp,
+        annexes:res.annexes
       });
       lg('   HLP: '+res.hlpTotal+' trouve(s), '+res.hlp.length+' gardes (entre 1er et dernier trajet, +3 min)');
       lg('   OK '+tr.length+' trajets');
