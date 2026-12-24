@@ -3492,9 +3492,12 @@ function recapRender() {
 
   var daysInMonth = new Date(y,mo+1,0).getDate();
   function toMin(h){var p=h.split(':').map(Number);return p[0]*60+p[1];}
-  for(var d=1;d<=daysInMonth;d++){
+  var debut = 1 - ((new Date(y,mo,1).getDay()+6)%7);
+  var finGrille = daysInMonth + ((7 - new Date(y,mo,daysInMonth).getDay())%7);
+  for(var d=debut;d<=finGrille;d++){
     var date = new Date(y,mo,d);
-    var key = y+'-'+('0'+(mo+1)).slice(-2)+'-'+('0'+d).slice(-2);
+    var hors = date.getMonth()!==mo;
+    var key = date.getFullYear()+'-'+('0'+(date.getMonth()+1)).slice(-2)+'-'+('0'+date.getDate()).slice(-2);
     var planVal = planning[key];
     if(!planVal || planVal==='repos') continue;
 
@@ -3522,7 +3525,7 @@ function recapRender() {
       var dow2 = date.getDay();
       jours.push({
         date:key, dow:dow2, isDim:dow2===0, isFerie:recapIsFerie(date),
-        svc:svc, dureeMin:0, nuitMin:0, doublon:true
+        svc:svc, dureeMin:0, nuitMin:0, doublon:true, hors:hors
       });
       continue;
     }
@@ -3542,23 +3545,23 @@ function recapRender() {
       var ps=toMin(svc.heurePS), fs=toMin(svc.heureFS);
       dureeMin=fs-ps; if(dureeMin<0)dureeMin+=1440;
     }
-    totalMin+=dureeMin;
+    if(!hors) totalMin+=dureeMin;
 
     // Heures de nuit
     var nuitMin=recapHeuresNuit(svc.heurePS,svc.heureFS);
-    totalNuitMin+=nuitMin;
+    if(!hors) totalNuitMin+=nuitMin;
 
     // Indemnités repas
-    if(svc.indemRepasUnique) indemRepasUnique++;
-    else if(svc.indemSpeciale) indemSpeciale++;
+    if(!hors && svc.indemRepasUnique) indemRepasUnique++;
+    else if(!hors && svc.indemSpeciale) indemSpeciale++;
 
     // Primes
-    if(isDim) primeDimanche++;
-    if(isFerie) primeFerie++;
+    if(isDim && !hors) primeDimanche++;
+    if(isFerie && !hors) primeFerie++;
 
     jours.push({
       date:key, dow:dow, isDim:isDim, isFerie:isFerie,
-      svc:svc, dureeMin:dureeMin, nuitMin:nuitMin
+      svc:svc, dureeMin:dureeMin, nuitMin:nuitMin, hors:hors
     });
   }
 
@@ -3574,7 +3577,7 @@ function recapRender() {
 
   html += recapCard('⏱','Heures travaillées', minToH(totalMin), '#00d4ff');
   html += recapCard('🌙','Heures de nuit', minToH(totalNuitMin), '#7c3aed');
-  var comptes = jours.filter(function(j){ return !j.doublon && !j.svc.renfort; });
+  var comptes = jours.filter(function(j){ return !j.hors && !j.doublon && !j.svc.renfort; });
   var sans = comptes.filter(function(j){ return j.svc.annexes == null; }).length;
   var totalAnn = comptes.reduce(function(n,j){ return n + (j.svc.annexes || 0); }, 0);
   html += recapCard('⏳', 'Temps annexes' + (sans ? ' (' + sans + ' j. à réimporter)' : ''), minToH(totalAnn), '#22d3ee');
@@ -3586,6 +3589,35 @@ function recapRender() {
   html += recapCard('💰','Total primes', totalPrimes+'€', '#f43f5e');
 
   html += '</div>';
+
+  // Totaux par semaine (lundi → dimanche), jours hors du mois compris
+  function lundiDe(k){
+    var x = new Date(k+'T12:00:00'); x.setDate(x.getDate() - (x.getDay()+6)%7);
+    return x.getFullYear()+'-'+('0'+(x.getMonth()+1)).slice(-2)+'-'+('0'+x.getDate()).slice(-2);
+  }
+  var semaines = {};
+  jours.forEach(function(j){
+    var k = lundiDe(j.date);
+    var w = semaines[k] || (semaines[k] = { duree:0, nuit:0, ann:0, sans:0 });
+    if (j.doublon) return;
+    w.duree += j.dureeMin; w.nuit += j.nuitMin;
+    if (!j.svc.renfort) { if (j.svc.annexes == null) w.sans++; else w.ann += j.svc.annexes; }
+  });
+  window._recapCoche = window._recapCoche || {};
+  var q = { n:0, duree:0, nuit:0, ann:0, sans:0 };
+  Object.keys(semaines).forEach(function(k){
+    if (!window._recapCoche[k]) return;
+    var w = semaines[k];
+    q.n++; q.duree += w.duree; q.nuit += w.nuit; q.ann += w.ann; q.sans += w.sans;
+  });
+  function totaux(t){
+    return 'Heures <b style="color:#00d4ff">' + minToH(t.duree) + '</b> · Nuit <b style="color:#7c3aed">' + minToH(t.nuit)
+      + '</b> · Annexes <b style="color:#22d3ee">' + minToH(t.ann) + '</b>'
+      + (t.sans ? ' <span style="color:#f59e0b">(' + t.sans + ' j. sans annexes)</span>' : '');
+  }
+  html += '<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #22d3ee;border-radius:10px;font-size:13px">'
+    + (q.n ? '<b>' + q.n + ' semaine(s) cochée(s)</b> : ' + totaux(q) : 'Coche 2 semaines pour voir le total de ta quinzaine.')
+    + '</div>';
 
   // Tableau détail par jour
   if(jours.length) {
@@ -3604,7 +3636,18 @@ function recapRender() {
     html += '</tr></thead><tbody>';
 
     var JNOMS=['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'];
+    var semaineAffichee = '';
     jours.forEach(function(j) {
+      var lundi = lundiDe(j.date);
+      if (lundi !== semaineAffichee) {
+        semaineAffichee = lundi;
+        var l = new Date(lundi+'T12:00:00'), di = new Date(l); di.setDate(l.getDate()+6);
+        var jm = function(x){ return ('0'+x.getDate()).slice(-2)+'/'+('0'+(x.getMonth()+1)).slice(-2); };
+        html += '<tr style="background:rgba(34,211,238,.08)"><td colspan="8" style="padding:8px 10px">'
+          + '<label style="cursor:pointer"><input type="checkbox"' + (window._recapCoche[lundi] ? ' checked' : '')
+          + ' onchange="window._recapCoche[\'' + lundi + '\']=this.checked;recapRender()"> <b>Semaine du ' + jm(l) + ' au ' + jm(di) + '</b></label> — '
+          + totaux(semaines[lundi]) + '</td></tr>';
+      }
       var d = new Date(j.date+'T12:00:00');
       var nomJ = JNOMS[j.dow];
       var dateColor = j.doublon?'#444':j.isDim?'#e879f9':j.isFerie?'#ffc107':'var(--text)';
