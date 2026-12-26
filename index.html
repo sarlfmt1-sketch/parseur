@@ -4453,6 +4453,30 @@ function parseurPlanCloseSelector() {
   var debut = ANCRE + (Math.floor((Date.now()-ANCRE)/(14*JOUR))*14 - 14)*JOUR;
 
   function iso(t){ return new Date(t).toISOString().slice(0,10); }
+  // Calendrier des variables FSO : [payé fin…, début de période, nombre de semaines]
+  // Ajouter les lignes 2027 ici quand l'affiche sort
+  var PAIE = [
+    ['février 2026','2025-12-29',4], ['mars 2026','2026-01-26',4], ['avril 2026','2026-02-23',4], ['mai 2026','2026-03-23',4], ['juin 2026','2026-04-20',6],
+    ['juillet 2026','2026-06-01',4], ['août 2026','2026-06-29',4], ['septembre 2026','2026-07-27',4], ['octobre 2026','2026-08-24',4],
+    ['novembre 2026','2026-09-21',6], ['décembre 2026','2026-11-02',4], ['janvier 2027','2026-11-30',4],
+    ['février 2027 (prévu)','2026-12-28',4],
+    ['mars 2027 (prévu)','2027-01-25',4],
+    ['avril 2027 (prévu)','2027-02-22',4],
+    ['mai 2027 (prévu)','2027-03-22',4],
+    ['juin 2027 (prévu)','2027-04-19',6],
+    ['juillet 2027 (prévu)','2027-05-31',4],
+    ['août 2027 (prévu)','2027-06-28',4],
+    ['septembre 2027 (prévu)','2027-07-26',4],
+    ['octobre 2027 (prévu)','2027-08-23',4],
+    ['novembre 2027 (prévu)','2027-09-20',6],
+    ['décembre 2027 (prévu)','2027-11-01',4],
+    ['janvier 2028 (prévu)','2027-11-29',4]
+  ];
+  var auj = iso(Date.now()), autre = false;
+  PAIE.forEach(function(p){
+    var t = Date.parse(p[1]);
+    if(auj >= p[1] && auj < iso(t + p[2]*7*JOUR)){ debut = t; semaines = p[2]; }
+  });
   function fr(t){ var k=iso(t); return k.slice(8)+'/'+k.slice(5,7)+'/'+k.slice(0,4); }
   function lire(c){ try { return JSON.parse(localStorage.getItem(c)) || {}; } catch(e){ return {}; } }
   function n(v){ return v ? v.toFixed(2) : ''; }
@@ -4498,9 +4522,15 @@ function parseurPlanCloseSelector() {
       var opt = '';
       for(var t=ANCRE; t<Date.now()+120*JOUR; t+=14*JOUR) opt += '<option value="'+t+'"'+(t===debut?' selected':'')+'>'+fr(t)+'</option>';
       var finP = debut + (semaines*7-1)*JOUR;
-      h += '<div style="margin-bottom:8px;font-size:13px">Début <select id="pp-debut">'+opt+'</select> Durée <select id="pp-sem">'
+      var choisi = -1;
+      if(!autre) PAIE.forEach(function(p,i){ if(Date.parse(p[1])===debut && p[2]===semaines) choisi = i; });
+      h += '<div style="margin-bottom:8px;font-size:13px">Payé fin <select id="pp-paie">'
+        + PAIE.map(function(p,i){return '<option value="'+i+'"'+(i===choisi?' selected':'')+'>'+p[0]+'</option>';}).join('')
+        + '<option value="-1"'+(choisi<0?' selected':'')+'>Autres dates…</option></select> ';
+      if(choisi<0) h += 'Début <select id="pp-debut">'+opt+'</select> Durée <select id="pp-sem">'
         + [2,4,6].map(function(x){return '<option value="'+x+'"'+(x===semaines?' selected':'')+'>'+x+' semaines</option>';}).join('')
-        + '</select> <button id="pp-print">🖨️ Imprimer / PDF</button></div>';
+        + '</select> ';
+      h += '<span>du '+fr(debut)+' au '+fr(finP)+'</span> <button id="pp-print">🖨️ Imprimer / PDF</button></div>';
 
       var plan=parseurLoadPlanning(), svcs=loadServices(), abs=lire('chrono_absences'), saisie=lire('chrono_prepaie');
       var tous=[], tot={normal:0,hs25:0,hs50:0,coup:0}, inconnus=0;
@@ -4551,8 +4581,13 @@ function parseurPlanCloseSelector() {
     var $=function(i){return document.getElementById(i);};
     $('pp-btn').onclick=function(){ ouvert=!ouvert; dessiner(); };
     if(!ouvert) return;
-    $('pp-debut').onchange=function(){ debut=+this.value; dessiner(); };
-    $('pp-sem').onchange=function(){ semaines=+this.value; dessiner(); };
+    $('pp-paie').onchange=function(){
+      var p=PAIE[+this.value]; autre=!p;
+      if(p){ debut=Date.parse(p[1]); semaines=p[2]; }
+      dessiner();
+    };
+    if($('pp-debut')) $('pp-debut').onchange=function(){ debut=+this.value; dessiner(); };
+    if($('pp-sem')) $('pp-sem').onchange=function(){ semaines=+this.value; dessiner(); };
     box.querySelectorAll('.pp-in').forEach(function(i){
       i.onchange=function(){
         var s=lire('chrono_prepaie'), k=i.dataset.k; s[k]=s[k]||{};
