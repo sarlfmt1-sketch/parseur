@@ -3587,7 +3587,7 @@ function recapRender() {
   function minToH(m){return Math.floor(m/60)+'h'+String(m%60).padStart(2,'0');}
 
   var totalRepas = indemRepasUnique*10 + indemSpeciale*5;
-  var totalPrimes = primeDimanche*50 + primeFerie*50;
+  var totalPrimes = primeDimanche*55 + primeFerie*50;
 
   var html = '';
 
@@ -3602,7 +3602,7 @@ function recapRender() {
   html += recapCard('⏳', 'Temps annexes' + (sans ? ' (' + sans + ' j. à réimporter)' : ''), minToH(totalAnn), '#22d3ee');
   html += recapCard('🍽','Repas unique', indemRepasUnique+' × 10€ = '+(indemRepasUnique*10)+'€', '#27ae60');
   html += recapCard('🍽','Repas spécial', indemSpeciale+' × 5€ = '+(indemSpeciale*5)+'€', '#f59e0b');
-  html += recapCard('🌟','Prime dimanche', primeDimanche+' × 50€ = '+(primeDimanche*50)+'€', '#e879f9');
+  html += recapCard('🌟','Prime dimanche', primeDimanche+' × 55€ = '+(primeDimanche*55)+'€', '#e879f9');
   html += recapCard('🎉','Prime férié', primeFerie+' × 50€ = '+(primeFerie*50)+'€', '#ffc107');
   html += recapCard('💰','Total primes repas', totalRepas+'€', '#10b981');
   html += recapCard('💰','Total primes', totalPrimes+'€', '#f43f5e');
@@ -3710,7 +3710,7 @@ function recapRender() {
         : j.svc.indemSpeciale
         ? '<span style="background:rgba(245,158,11,.2);color:#f59e0b;padding:1px 5px;border-radius:3px;font-size:10px">5€</span>'
         : '';
-      var prime = (j.isDim?'<span style="color:#e879f9;font-size:10px">Dim 50€</span>':'')
+      var prime = (j.isDim?'<span style="color:#e879f9;font-size:10px">Dim 55€</span>':'')
                 + (j.isFerie?'<span style="color:#ffc107;font-size:10px"> Férié 50€</span>':'');
       html += '<tr style="border-top:1px solid rgba(255,255,255,.04)">';
       html += '<td style="padding:6px 10px">'+dateLabel+'</td>';
@@ -4516,10 +4516,47 @@ function parseurPlanCloseSelector() {
   var COLS = [['tte','TTE'],['brut','Temps indemn. brut'],['amp','Base indemn. amplitude'],['nuit','Heures de nuit'],
     ['spe','Indemn. spéciale'],['rep','Repas unique'],['cc','Casse-croûte'],['pf','Prime férié'],['pd','Prime dimanche'],['hf','H. férié'],['abs','H. abs']];
 
+  // ── ESTIMATION DE PAIE ── tes tarifs restent dans ce navigateur, jamais dans le code
+  var TARIFS = [['base','Taux horaire de base'],['maj','Taux horaire des variables'],['compens','Indemnité compensatrice (mois)'],
+    ['metier','Prime métier (mois)'],['sante','Santé forfaitaire'],['dim','Prime dimanche'],['ferie','Prime férié travaillé'],
+    ['transport','Transport par jour'],['tenue','Tenue par jour'],['impot','Taux d\'impôt %']];
+  function estimation(q){
+    var T = lire('chrono_tarifs');
+    var saisir = '<details'+(T.base&&T.maj?'':' open')+' style="margin:6px 0"><summary style="cursor:pointer">⚙️ Mes tarifs (à recopier de la fiche de paie)</summary>'
+      + TARIFS.map(function(x){ return '<label style="display:inline-block;margin:4px 10px 0 0">'+x[1]+' <input class="pp-tarif" data-t="'+x[0]+'" value="'+(T[x[0]]!=null?T[x[0]]:'')+'" inputmode="decimal" style="width:70px"></label>'; }).join('')
+      + '</details>';
+    var tete = '<div style="border:1px solid #22c55e;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13px"><b>💶 Estimation de paie</b>';
+    if(!T.base || !T.maj) return tete + saisir + '<div>Remplis au moins les deux taux horaires.</div></div>';
+    var v=function(c){ return +T[c]||0; }, c=function(x){ return Math.round((x+1e-9)*100)/100; };
+    var lignes = [
+      ['Salaire de base', c(151.67*v('base'))], ['Indemnité compensatrice', v('compens')], ['Prime métier', v('metier')],
+      ['Fériés / repos', c(q.hf*v('maj'))], ['Temps indemnisés', c(q.coup*v('maj'))], ['Heures à 100%', c(q.normal*v('maj'))],
+      ['Heures sup 125%', c(q.hs25*v('maj')*1.25)], ['Heures sup 150%', c(q.hs50*v('maj')*1.5)],
+      ['Heures de nuit', c(c(q.nuit*0.2)*v('maj'))], ['Amplitude', c(c(q.amp*0.65)*v('maj'))],
+      ['Prime dimanche', c(q.pd*v('dim'))], ['Prime férié', c(q.pf*v('ferie'))]
+    ];
+    var brut = c(lignes.reduce(function(a,l){return a+l[1];},0));
+    var hsup = c(c(q.hs25*v('maj')*1.25)+c(q.hs50*v('maj')*1.5));
+    // Cotisations (pourcentages relevés sur la fiche d'août 2026)
+    var csgBase = c((brut-hsup)*0.9825 + v('sante') + brut*0.0086);
+    var cot = c(v('sante') + c(brut*0.0127) + c(brut*0.069) + c(brut*0.004) + c(brut*0.0499) - c(hsup*0.1131)
+      + c(brut*0.00025) + c(csgBase*0.068) + c(csgBase*0.029) + c(hsup*0.9825*0.097));
+    var social = c(brut-cot);
+    var repas = c(q.rep*10 + q.spe*5), trans = c(q.travail*v('transport')), tenue = c(q.travail*v('tenue'));
+    var impot = c(social*v('impot')/100);
+    var net = c(social + repas + trans + tenue - impot);
+    var tr=function(n,m,g){ return '<tr'+(g?' style="font-weight:700;border-top:1px solid #888"':'')+'><td style="padding:1px 16px 1px 0">'+n+'</td><td style="text-align:right">'+m.toFixed(2)+' €</td></tr>'; };
+    return tete + saisir + '<table>' + lignes.filter(function(l){return l[1];}).map(function(l){return tr(l[0],l[1]);}).join('')
+      + tr('BRUT',brut,1) + tr('Cotisations',-cot) + tr('Repas',repas) + tr('Transport',trans) + tr('Tenue',tenue)
+      + (impot?tr('Impôt (approximatif)',-impot):'') + tr('NET À PAYER estimé',net,1) + '</table>'
+      + (q.mal?'<div style="color:#f59e0b">⚠️ Maladie : la retenue n\'est pas calculée.</div>':'')
+      + (q.cp?'<div style="color:#f59e0b">⚠️ Congé payé : son effet sur la paie n\'est pas calculé.</div>':'') + '</div>';
+  }
+
   function somme(l,c){ return r(l.reduce(function(a,j){return a+j[c];},0)); }
 
   function dessiner(){
-    var h = '<button id="pp-btn" style="margin-bottom:10px;padding:8px 14px;border:1px solid #22d3ee;border-radius:8px;background:transparent;color:#22d3ee;cursor:pointer;font-weight:700">📄 Feuille de prépaie '+(ouvert?'▲':'▼')+'</button>';
+    var h = '<button id="pp-btn" style="margin-bottom:10px;padding:8px 14px;border:1px solid #22d3ee;border-radius:8px;background:transparent;color:#22d3ee;cursor:pointer;font-weight:700">📄 Prépaie et 💶 paie '+(ouvert?'▲':'▼')+'</button>';
     if(ouvert){
       var opt = '';
       for(var t=ANCRE; t<Date.now()+120*JOUR; t+=14*JOUR) opt += '<option value="'+t+'"'+(t===debut?' selected':'')+'>'+fr(t)+'</option>';
@@ -4577,6 +4614,9 @@ function parseurPlanCloseSelector() {
       f += '<table style="margin:14px 0 0 auto;border:1px solid #888;font-size:12px;min-width:300px"><tr><th colspan="2">Récapitulatif</th></tr>'
         + lignes.filter(function(l){return l[1];}).map(function(l){return '<tr><td style="padding:1px 10px">'+l[0]+'</td><td style="text-align:right;padding:1px 10px">'+r(l[1]).toFixed(2)+'</td></tr>';}).join('')+'</table>';
       if(inconnus) h += '<div style="color:#f59e0b;font-size:12px;margin-bottom:6px">⚠️ '+inconnus+' jour(s) marqué(s) « ? » : pas encore importés, les totaux sont incomplets.</div>';
+      var q = {normal:tot.normal, hs25:tot.hs25, hs50:tot.hs50, coup:tot.coup};
+      ['hf','nuit','amp','pd','pf','rep','spe','travail','mal','cp'].forEach(function(k){ q[k]=S(k); });
+      h += estimation(q);
       h += '<div id="pp-feuille" style="overflow-x:auto;margin-bottom:16px">'+f+'</div>';
     }
     box.innerHTML = h;
@@ -4595,6 +4635,12 @@ function parseurPlanCloseSelector() {
         var s=lire('chrono_prepaie'), k=i.dataset.k; s[k]=s[k]||{};
         s[k][i.dataset.c]=parseFloat(i.value.replace(',','.'))||0;
         localStorage.setItem('chrono_prepaie', JSON.stringify(s)); dessiner();
+      };
+    });
+    box.querySelectorAll('.pp-tarif').forEach(function(i){
+      i.onchange=function(){
+        var T=lire('chrono_tarifs'); T[i.dataset.t]=parseFloat(i.value.replace(',','.'))||0;
+        localStorage.setItem('chrono_tarifs', JSON.stringify(T)); dessiner();
       };
     });
     $('pp-print').onclick=function(){
