@@ -3669,7 +3669,7 @@ function recapRender() {
       }
       var d = new Date(j.date+'T12:00:00');
       if(j.absence) {
-        var A = { RTT:['Congé RTT','#f59e0b'], CP:['Congé payé','#22c55e'], RH:['Repos hebdomadaire','#9ca3af'], MAL:['Maladie','#ef4444'] }[j.absence];
+        var A = { RTT:['Congé RTT','#f59e0b'], CP:['Congé payé','#22c55e'], RH:['Repos hebdomadaire','#9ca3af'], MAL:['Maladie','#ef4444'], FC:['Férié chômé','#eab308'] }[j.absence];
         html += '<tr style="border-bottom:1px solid rgba(255,255,255,.04)">'
           + '<td style="padding:6px 10px;font-weight:700">' + ['Dim','Lun','Mar','Mer','Jeu','Ven','Sam'][d.getDay()] + ' ' + d.getDate() + '</td>'
           + '<td colspan="7" style="padding:6px 10px;color:' + A[1] + '">' + A[0] + '</td></tr>';
@@ -4505,6 +4505,8 @@ function parseurPlanCloseSelector() {
     } else if(a==='RTT' || a==='CP' || a==='MAL'){
       j.act = {RTT:'RTT', CP:'Congé payé', MAL:'Maladie'}[a]; j.abs = ABS;
       j.rtt = a==='RTT'?1:0; j.cp = a==='CP'?1:0; j.mal = a==='MAL'?1:0;
+    } else if(a==='FC'){
+      j.act = 'Férié chômé'; j.hf = ABS;
     } else if(a==='RH' || num==='repos'){
       j.act = 'Repos'; if(recapIsFerie(local)) j.hf = ABS;
     }
